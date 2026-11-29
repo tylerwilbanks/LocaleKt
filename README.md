@@ -16,9 +16,9 @@ Build with JDK 17, Kotlin 2.4.21, and Gradle 9.1.0:
 The root checks the runtime and Gradle plugin before publishing these artifacts,
 including sources, to Maven Local:
 
-- `com.minutesock:localekt:2` — KMP metadata; Gradle selects the JVM variant.
-- `com.minutesock:localekt-jvm:2` — explicit JVM artifact for Maven-only consumers.
-- `com.minutesock:localekt-gradle-plugin:2` and its plugin marker.
+- `com.minutesock:localekt:3` — KMP metadata; Gradle selects the JVM variant.
+- `com.minutesock:localekt-jvm:3` — explicit JVM artifact for Maven-only consumers.
+- `com.minutesock:localekt-gradle-plugin:3` and its plugin marker.
 
 In the consumer's **settings.gradle.kts**, put plugin resolution before any
 `plugins` block:
@@ -55,10 +55,10 @@ Apply the plugin to the module declaring your templates and catalogs:
 ```kotlin
 plugins {
     kotlin("jvm") version "2.4.21"
-    id("com.minutesock.localekt") version "2"
+    id("com.minutesock.localekt") version "3"
 }
 
-dependencies { implementation("com.minutesock:localekt:2") }
+dependencies { implementation("com.minutesock:localekt:3") }
 ```
 
 For a KMP consumer, use `kotlin("multiplatform")`, configure `jvm()`, and put the
@@ -75,6 +75,12 @@ library's version by exactly one for its next published release, regardless of
 change size. No major/minor/patch components or suffixes. LocaleKt and NavKt advance
 independently. The runtime, JVM artifact, Gradle plugin, and marker share the root
 version. Update the consumer's version catalog and CI source ref after publication.
+
+Version **3** adds `com.minutesock.localekt.LocalizedTextBindings` to the portable
+runtime. Consumers migrating from GodotJvmTemplate's local helper should switch to
+this import. Its scope names are now `ownerScope` for `start` and `bindingScope`
+for `bind`. The class is open, with protected rendering/language hooks for extension;
+the default lifecycle behavior is preserved. Keep the runtime and plugin at version 3.
 
 Version **2** makes catalogs self-contained and requires complete accounting:
 
@@ -340,6 +346,74 @@ The caller cancels the scope when the UI is disposed. Resource argument maps are
 read-only; do not pass mutable backing maps or mutable template/language objects.
 Manual construction remains supported:
 `StringRes(AppText.Greeting, mapOf("name" to StringArg.Literal("Tyler")))`.
+
+## Reactive render bindings
+
+`LocalizedTextBindings` shares one language subscription across any number of
+state-driven render callbacks. The consumer provides scopes, the dispatcher, and
+the actual rendering operation; this API has no platform, UI, or engine dependency.
+For example, using the `GreetingState` and `strings` defined above:
+
+```kotlin
+import kotlinx.coroutines.flow.MutableStateFlow
+
+val bindings = LocalizedTextBindings(strings)
+val observer = bindings.start(ownerScope)
+val state = MutableStateFlow(GreetingState(AppTextRes.greeting(name = "Tyler")))
+val subscription = bindings.bind(bindingScope = componentScope, state = state) { current ->
+    renderText(strings.resolve(current.title)) // renderText belongs to the consumer.
+}
+
+state.value = GreetingState(AppTextRes.greeting(name = "Ada")) // Renders the new state.
+strings.setLanguage(Language.Spanish) // Renders the latest state in the new language.
+subscription.cancel() // Stops this binding; other bindings remain active.
+```
+
+`ownerScope`, `componentScope`, and `renderText` in the example are supplied by
+your application. Use the same serialized execution context for lifecycle calls,
+rendering, cancellation, and both scopes. UI clients use their UI dispatcher;
+other clients can supply their own serialized context. LocaleKt does not install
+or choose a dispatcher. Initialize render dependencies before binding because the
+initial render may happen inside `bind` with an immediate dispatcher.
+
+A binding renders initially and on state changes. The shared language observer
+refreshes every active binding using its current `StateFlow.value`. Cancelling a
+binding scope or its returned Job unregisters it and releases its callback.
+Cancelling the owner scope or the observer Job disposes the coordinator and
+cancels all remaining bindings, including ones that have not rendered yet. Start
+once before binding; construct a new coordinator for a new owner lifetime.
+
+### Consumer extension
+
+Subclass the coordinator to add application-specific behavior:
+
+```kotlin
+class CountingTextBindings(strings: StringResources) : LocalizedTextBindings(strings) {
+    var renderCount = 0
+        private set
+
+    override fun <S> renderState(state: S, render: (S) -> Unit) {
+        renderCount++
+        super.renderState(state, render)
+    }
+
+    override fun onLanguageChanged(language: LocaleLanguage) {
+        println("Observed language: ${language.code}")
+    }
+}
+
+val customBindings = CountingTextBindings(strings)
+```
+
+`renderState` runs for both state-driven and language-driven renders. Invoke its
+base implementation to execute the supplied callback, and keep rendering
+synchronous on the supplied context so cancellation still protects its lifetime.
+`onLanguageChanged` runs for the initial observed language and subsequent observed
+changes, before refreshing active bindings. Both hooks have access to the protected
+`strings` property. Public `start` and `bind` keep their lifecycle implementation;
+extension hooks customize behavior without replacing registration or disposal.
+Hook exceptions propagate through the owning coroutine, whose normal cleanup
+still runs.
 
 ## Built-in languages
 

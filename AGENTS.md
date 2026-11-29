@@ -33,3 +33,8 @@
   top-level catalog DSL declarations. Never silently accept uncheckable coverage.
 - Catalog DSL schemas use enum `.entries` from the scanned source set (or their
   concatenation). Keep source-parser restrictions explicit in diagnostics and docs.
+
+- LocalizedTextBindings belongs in commonMain and remains platform independent.
+  Use generic ownerScope/bindingScope terminology. Consumers supply one serialized
+  execution context and own rendering and scope lifetimes. Keep start/bind lifecycle
+  management final and expose customization via protected hooks on the open class.

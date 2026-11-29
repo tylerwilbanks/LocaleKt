@@ -7,7 +7,7 @@ plugins {
 }
 
 group = "com.minutesock"
-version = "2"
+version = "3"
 
 repositories { mavenCentral() }
 
