@@ -48,14 +48,40 @@ open class LocalizedTextBindings(protected val strings: StringResources) {
         return job
     }
 
-    fun <S> bind(bindingScope: CoroutineScope, state: StateFlow<S>, render: (S) -> Unit): Job {
+    /** Render the entire state on changes, and refresh it when the language changes. */
+    fun <S> bind(bindingScope: CoroutineScope, state: StateFlow<S>, render: (S) -> Unit): Job =
+        bind(bindingScope, state, select = { it }, render = render)
+
+    /**
+     * Render only when the selected value changes according to [areEquivalent] (value equality by
+     * default). Language changes always refresh the latest selection. Selectors must be pure and
+     * return immutable values. Use a smaller selection to narrow the affected render region.
+     */
+    fun <S, T> bind(
+        bindingScope: CoroutineScope,
+        state: StateFlow<S>,
+        select: (S) -> T,
+        areEquivalent: (T, T) -> Boolean = { old, new -> old == new },
+        render: (T) -> Unit,
+    ): Job {
         check(isRunning()) { "Start localized text bindings before binding; disposed bindings cannot be reused" }
         val job = bindingScope.launch(start = CoroutineStart.LAZY) {
             if (!isRunning()) return@launch
             val owner = currentCoroutineContext().job
-            renderers[owner] = { renderState(state.value, render) }
+            // A wrapper distinguishes an initial selection from a legitimately selected null.
+            var previous: Selection<T>? = null
+            fun renderSelection(value: T, force: Boolean) {
+                val last = previous
+                if (force || last == null || !areEquivalent(last.value, value)) {
+                    previous = Selection(value)
+                    renderState(value, render)
+                }
+            }
+            renderers[owner] = { renderSelection(select(state.value), force = true) }
             try {
-                state.collect { value -> if (isRunning()) renderState(value, render) }
+                state.collect { value ->
+                    if (isRunning()) renderSelection(select(value), force = false)
+                }
             } finally {
                 renderers.remove(owner)
             }
@@ -69,6 +95,8 @@ open class LocalizedTextBindings(protected val strings: StringResources) {
         job.start()
         return job
     }
+
+    private class Selection<T>(val value: T)
 
     /** Called for the initial observed language and each subsequent observed change, before refresh. */
     protected open fun onLanguageChanged(language: LocaleLanguage) = Unit

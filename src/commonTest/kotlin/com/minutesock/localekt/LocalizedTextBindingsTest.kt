@@ -202,4 +202,108 @@ class LocalizedTextBindingsTest {
         assertFailsWith<IllegalStateException> { fixture.bindings.bind(fixture.bindingScope, state) {} }
     }
 
+
+    private data class InventorySlice(val ids: List<Int> = emptyList())
+    private data class ScreenState(
+        val count: Int = 0,
+        val inventory: InventorySlice = InventorySlice(),
+        val experience: Int = 0,
+        val optional: String? = null,
+    )
+
+    @Test
+    fun oneScreenStateRendersOnlyRegionsWhoseSelectedValuesChanged() = runTest {
+        val fixture = Fixture(this)
+        val state = MutableStateFlow(ScreenState())
+        var countRenders = 0
+        var inventoryRenders = 0
+        var experienceRenders = 0
+        fixture.bindings.start(fixture.ownerScope)
+        fixture.bindings.bind(fixture.bindingScope, state, select = { it.count }) { countRenders++ }
+        fixture.bindings.bind(fixture.bindingScope, state, select = { it.inventory }) { inventoryRenders++ }
+        fixture.bindings.bind(fixture.bindingScope, state, select = { it.experience }) { experienceRenders++ }
+        runCurrent()
+        assertEquals(listOf(1, 1, 1), listOf(countRenders, inventoryRenders, experienceRenders))
+        state.value = state.value.copy(count = 1)
+        runCurrent()
+        assertEquals(listOf(2, 1, 1), listOf(countRenders, inventoryRenders, experienceRenders))
+        // A fresh but equal data class does not cause a render for this region.
+        state.value = state.value.copy(count = 2, inventory = state.value.inventory.copy())
+        runCurrent()
+        assertEquals(listOf(3, 1, 1), listOf(countRenders, inventoryRenders, experienceRenders))
+        state.value = state.value.copy(inventory = InventorySlice(listOf(1)))
+        runCurrent()
+        assertEquals(listOf(3, 2, 1), listOf(countRenders, inventoryRenders, experienceRenders))
+        state.value = state.value.copy(experience = 10)
+        runCurrent()
+        assertEquals(listOf(3, 2, 2), listOf(countRenders, inventoryRenders, experienceRenders))
+    }
+
+    @Test
+    fun languageRefreshForcesLatestSelectionAndUpdatesTheEqualityBaseline() = runTest {
+        val fixture = Fixture(this)
+        val state = MutableStateFlow(ScreenState())
+        val counts = mutableListOf<String>()
+        var unchangedInventoryRenders = 0
+        fixture.bindings.start(fixture.ownerScope)
+        fixture.bindings.bind(fixture.bindingScope, state, select = { it.count }) { counts += fixture.text(it) }
+        fixture.bindings.bind(fixture.bindingScope, state, select = { it.inventory }) { unchangedInventoryRenders++ }
+        runCurrent()
+        // Queue the language observer first, then update state before either collector resumes.
+        fixture.strings.setLanguage(Language.Spanish)
+        state.value = state.value.copy(count = 9)
+        runCurrent()
+        assertEquals(listOf("Count 0", "Cantidad 9"), counts)
+        assertEquals(2, unchangedInventoryRenders)
+        state.value = state.value.copy(experience = 10)
+        runCurrent()
+        assertEquals(2, counts.size)
+        assertEquals(2, unchangedInventoryRenders)
+    }
+
+    @Test
+    fun optionalComparatorCanSuppressEquivalentValuesButLanguageRefreshStillRenders() = runTest {
+        val fixture = Fixture(this)
+        val state = MutableStateFlow(ScreenState())
+        val rendered = mutableListOf<Int>()
+        fixture.bindings.start(fixture.ownerScope)
+        fixture.bindings.bind(fixture.bindingScope, state,
+            select = { it.count }, areEquivalent = { old, new -> old / 10 == new / 10 },
+        ) { rendered += it }
+        runCurrent()
+        state.value = state.value.copy(count = 5)
+        runCurrent()
+        state.value = state.value.copy(count = 10)
+        runCurrent()
+        state.value = state.value.copy(count = 11)
+        runCurrent()
+        assertEquals(listOf(0, 10), rendered)
+        fixture.strings.setLanguage(Language.Spanish)
+        runCurrent()
+        assertEquals(listOf(0, 10, 11), rendered)
+    }
+
+    @Test
+    fun nullableSelectionsAndDisposalRetainCorrectEqualitySemantics() = runTest {
+        val fixture = Fixture(this)
+        val state = MutableStateFlow(ScreenState())
+        val rendered = mutableListOf<String?>()
+        fixture.bindings.start(fixture.ownerScope)
+        val binding = fixture.bindings.bind(fixture.bindingScope, state, select = { it.optional }) { rendered += it }
+        runCurrent()
+        state.value = state.value.copy(count = 1)
+        runCurrent()
+        assertEquals(listOf<String?>(null), rendered)
+        state.value = state.value.copy(optional = "present")
+        runCurrent()
+        state.value = state.value.copy(optional = null)
+        runCurrent()
+        assertEquals(listOf(null, "present", null), rendered)
+        binding.cancel()
+        state.value = state.value.copy(optional = "disposed")
+        fixture.strings.setLanguage(Language.Spanish)
+        runCurrent()
+        assertEquals(3, rendered.size)
+    }
+
 }

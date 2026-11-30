@@ -16,9 +16,9 @@ Build with JDK 17, Kotlin 2.4.21, and Gradle 9.1.0:
 The root checks the runtime and Gradle plugin before publishing these artifacts,
 including sources, to Maven Local:
 
-- `com.minutesock:localekt:3` — KMP metadata; Gradle selects the JVM variant.
-- `com.minutesock:localekt-jvm:3` — explicit JVM artifact for Maven-only consumers.
-- `com.minutesock:localekt-gradle-plugin:3` and its plugin marker.
+- `com.minutesock:localekt:4` — KMP metadata; Gradle selects the JVM variant.
+- `com.minutesock:localekt-jvm:4` — explicit JVM artifact for Maven-only consumers.
+- `com.minutesock:localekt-gradle-plugin:4` and its plugin marker.
 
 In the consumer's **settings.gradle.kts**, put plugin resolution before any
 `plugins` block:
@@ -55,10 +55,10 @@ Apply the plugin to the module declaring your templates and catalogs:
 ```kotlin
 plugins {
     kotlin("jvm") version "2.4.21"
-    id("com.minutesock.localekt") version "3"
+    id("com.minutesock.localekt") version "4"
 }
 
-dependencies { implementation("com.minutesock:localekt:3") }
+dependencies { implementation("com.minutesock:localekt:4") }
 ```
 
 For a KMP consumer, use `kotlin("multiplatform")`, configure `jvm()`, and put the
@@ -76,11 +76,15 @@ change size. No major/minor/patch components or suffixes. LocaleKt and NavKt adv
 independently. The runtime, JVM artifact, Gradle plugin, and marker share the root
 version. Update the consumer's version catalog and CI source ref after publication.
 
+Version **4** adds typed selector bindings. Pass `select = { ... }` and optionally
+`areEquivalent` to render only when a selected value changes. Language changes
+still force the latest selection to render. Whole-state bindings remain supported.
+
 Version **3** adds `com.minutesock.localekt.LocalizedTextBindings` to the portable
 runtime. Consumers migrating from GodotJvmTemplate's local helper should switch to
 this import. Its scope names are now `ownerScope` for `start` and `bindingScope`
 for `bind`. The class is open, with protected rendering/language hooks for extension;
-the default lifecycle behavior is preserved. Keep the runtime and plugin at version 3.
+the default lifecycle behavior is preserved. Keep runtime and plugin versions aligned.
 
 Version **2** makes catalogs self-contained and requires complete accounting:
 
@@ -382,6 +386,39 @@ binding scope or its returned Job unregisters it and releases its callback.
 Cancelling the owner scope or the observer Job disposes the coordinator and
 cancels all remaining bindings, including ones that have not rendered yet. Start
 once before binding; construct a new coordinator for a new owner lifetime.
+
+### One state, multiple selected regions
+
+Bind several regions to one immutable state without creating additional state flows:
+
+```kotlin
+bindings.bind(componentScope, controller.state, select = { it.inventory }) { inventory ->
+    renderInventoryText(inventory)
+}
+bindings.bind(componentScope, controller.state, select = { it.experience }) { experience ->
+    renderExperienceText(experience)
+}
+```
+
+`controller`, scopes, and rendering functions belong to the consumer. Each selector
+is evaluated on root-state changes. Its callback runs only initially or when the
+selected value differs using Kotlin value equality (`==`). This gives the state
+path the filtering semantics of `state.map(select).distinctUntilChanged()`.
+Fresh equal data classes are suppressed too; nullable selections are supported.
+No derived `StateFlow` or `stateIn` is required per region.
+
+Language changes always refresh the latest selected value, even when equal. The
+coordinator updates its comparison baseline after a forced refresh so a pending
+matching state emission need not rerender it again. `renderState` receives the
+selected value for selector bindings. Existing whole-state calls select the whole
+state and retain their lifecycle behavior.
+
+Use immutable state and pure, cheap selectors. Replace lists/nested data-class
+branches rather than mutating prior snapshots. Select smaller values for finer
+render granularity. `select = { Unit }` is useful for captions that depend only on
+language. The optional `areEquivalent = { old, new -> ... }` comparator customizes
+value equivalence; a language refresh still bypasses it. Bind cancellation removes
+the selected-value cache along with the render callback.
 
 ### Consumer extension
 

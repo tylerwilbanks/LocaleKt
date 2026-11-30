@@ -38,3 +38,8 @@
   Use generic ownerScope/bindingScope terminology. Consumers supply one serialized
   execution context and own rendering and scope lifetimes. Keep start/bind lifecycle
   management final and expose customization via protected hooks on the open class.
+
+- Selector bindings compare immutable selected values with == by default, support
+  null and custom equivalence, and skip unchanged state-driven renders. Language
+  refreshes always select the latest state and force rendering. Keep selector and
+  whole-state overloads on the same lifecycle implementation.
